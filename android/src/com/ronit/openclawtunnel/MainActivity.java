@@ -142,24 +142,15 @@ public class MainActivity extends Activity {
         status.setBackgroundColor(0xFFF3F3F3);
         root.addView(status);
 
-        Button quick = button("Start & Open Agent");
-        quick.setTextSize(18);
-        quick.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startGatewayAndOpen();
-            }
-        });
-        root.addView(quick);
+        root.addView(sectionTitle("Open in app"));
+        root.addView(openButton("Agent Home", ProxyConfig.DEFAULT_DASHBOARD_PORT, "/agent-home/", false));
+        root.addView(openButton("Automator", ProxyConfig.DEFAULT_DASHBOARD_PORT, "/automator/", false));
+        root.addView(openButton("Gateway", ProxyConfig.DEFAULT_PORT, "/", false));
 
-        Button home = button("Start & Open Agent Home");
-        home.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startAgentHomeAndOpen();
-            }
-        });
-        root.addView(home);
+        root.addView(sectionTitle("Open in phone browser"));
+        root.addView(openButton("Agent Home Browser", ProxyConfig.DEFAULT_DASHBOARD_PORT, "/agent-home/", true));
+        root.addView(openButton("Automator Browser", ProxyConfig.DEFAULT_DASHBOARD_PORT, "/automator/", true));
+        root.addView(openButton("Gateway Browser", ProxyConfig.DEFAULT_PORT, "/", true));
 
         Button start = button("Start Tunnel Only");
         start.setOnClickListener(new View.OnClickListener() {
@@ -179,37 +170,8 @@ public class MainActivity extends Activity {
         });
         root.addView(stop);
 
-        Button browser = button("Open in Browser");
-        browser.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openBrowser();
-            }
-        });
-        root.addView(browser);
-
-        Button inApp = button("Open In App");
-        inApp.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                savePrefs();
-                startDashboard("/");
-            }
-        });
-        root.addView(inApp);
-
-        Button homeInApp = button("Open Agent Home In App");
-        homeInApp.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                useAgentHomePorts();
-                startDashboard("/agent-home/");
-            }
-        });
-        root.addView(homeInApp);
-
         TextView help = new TextView(this);
-        help.setText("Use Agent for Gateway chat and Agent Home for the PC status view. Keep NordVPN Meshnet active on both devices. The PC must be awake, online, and running OpenClaw OneClick.");
+        help.setText("Keep NordVPN Meshnet active on both devices. The PC must be awake, online, and running OpenClaw OneClick.");
         help.setTextSize(13);
         help.setPadding(0, dp(18), 0, 0);
         root.addView(help);
@@ -248,17 +210,12 @@ public class MainActivity extends Activity {
         }, 800);
     }
 
-    private void startGatewayAndOpen() {
-        useGatewayPorts();
-        startTunnelAndOpen("/");
+    private void openTarget(int port, String path, boolean browser) {
+        usePorts(port);
+        startTunnelAndOpen(path, browser);
     }
 
-    private void startAgentHomeAndOpen() {
-        useAgentHomePorts();
-        startTunnelAndOpen("/agent-home/");
-    }
-
-    private void startTunnelAndOpen(final String path) {
+    private void startTunnelAndOpen(final String path, final boolean browser) {
         savePrefs();
         Intent intent = TunnelService.startIntent(this);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -267,10 +224,10 @@ public class MainActivity extends Activity {
             startService(intent);
         }
         Toast.makeText(this, "Starting tunnel", Toast.LENGTH_SHORT).show();
-        waitForTunnelAndOpen(0, path);
+        waitForTunnelAndOpen(0, path, browser);
     }
 
-    private void waitForTunnelAndOpen(final int attempt, final String path) {
+    private void waitForTunnelAndOpen(final int attempt, final String path, final boolean browser) {
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
@@ -289,7 +246,11 @@ public class MainActivity extends Activity {
                                 refreshStatus();
                                 if (localReady && reachable.length() > 0) {
                                     Toast.makeText(MainActivity.this, "Opening OpenClaw", Toast.LENGTH_SHORT).show();
-                                    openBrowser(path);
+                                    if (browser) {
+                                        openBrowser(path);
+                                    } else {
+                                        startDashboard(path);
+                                    }
                                     return;
                                 }
                                 if (attempt + 1 >= OPEN_RETRY_MAX) {
@@ -300,7 +261,7 @@ public class MainActivity extends Activity {
                                     Toast.makeText(MainActivity.this, problem, Toast.LENGTH_LONG).show();
                                     return;
                                 }
-                                waitForTunnelAndOpen(attempt + 1, path);
+                                waitForTunnelAndOpen(attempt + 1, path, browser);
                             }
                         });
                     }
@@ -369,10 +330,6 @@ public class MainActivity extends Activity {
         }, 800);
     }
 
-    private void openBrowser() {
-        openBrowser("/");
-    }
-
     private void openBrowser(String path) {
         savePrefs();
         if (path == null || path.length() == 0 || path.charAt(0) != '/') path = "/";
@@ -388,15 +345,9 @@ public class MainActivity extends Activity {
         startActivity(intent);
     }
 
-    private void useGatewayPorts() {
-        remotePort.setText(String.valueOf(ProxyConfig.DEFAULT_PORT));
-        localPort.setText(String.valueOf(ProxyConfig.DEFAULT_PORT));
-        savePrefs();
-    }
-
-    private void useAgentHomePorts() {
-        remotePort.setText(String.valueOf(ProxyConfig.DEFAULT_DASHBOARD_PORT));
-        localPort.setText(String.valueOf(ProxyConfig.DEFAULT_DASHBOARD_PORT));
+    private void usePorts(int port) {
+        remotePort.setText(String.valueOf(port));
+        localPort.setText(String.valueOf(port));
         savePrefs();
     }
 
@@ -480,6 +431,27 @@ public class MainActivity extends Activity {
         view.setTextSize(13);
         view.setPadding(0, dp(8), 0, dp(4));
         return view;
+    }
+
+    private TextView sectionTitle(String text) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(15);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setPadding(0, dp(18), 0, 0);
+        return view;
+    }
+
+    private Button openButton(String text, final int port, final String path, final boolean browser) {
+        Button button = button(text);
+        if (!browser) button.setTextSize(18);
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openTarget(port, path, browser);
+            }
+        });
+        return button;
     }
 
     private EditText field(String hint, int inputType) {

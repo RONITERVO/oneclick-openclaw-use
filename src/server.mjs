@@ -13,6 +13,7 @@ import { gatewayStatus } from "./gateway-manager.mjs";
 import {
   isLoopbackAddress,
   isPrivateNetworkAddress,
+  isTailnetAddress,
   localNetworkSummary,
   normalizeIp,
 } from "./network.mjs";
@@ -117,27 +118,38 @@ function remotePolicy(req, pathname) {
   const remoteAddress = normalizeIp(req.socket.remoteAddress || "");
   const loopback = isLoopbackAddress(remoteAddress);
   const privateNetwork = isPrivateNetworkAddress(remoteAddress);
+  const tailnet = isTailnetAddress(remoteAddress);
   if (!privateNetwork) {
     return {
       ok: false,
       loopback,
+      tailnet,
       remoteAddress,
       reason: "Only loopback and private-network clients are accepted.",
     };
   }
   if (loopback) {
-    return { ok: true, loopback, remoteAddress };
+    return { ok: true, loopback, tailnet, remoteAddress };
   }
   const agentHomePath = pathname === "/" || pathname === "/agent-home" || pathname.startsWith("/agent-home/");
   if (!agentHomePath) {
+    const automatorPath = pathname === "/automator"
+      || pathname.startsWith("/automator/")
+      || pathname.startsWith("/api/")
+      || pathname.startsWith("/agent-tools/")
+      || pathname.startsWith("/workflows/");
+    if (tailnet && automatorPath) {
+      return { ok: true, loopback, tailnet, remoteAddress };
+    }
     return {
       ok: false,
       loopback,
+      tailnet,
       remoteAddress,
-      reason: "Remote clients can only open Agent Home in this release.",
+      reason: "Remote clients can only open Agent Home. Automator requires Meshnet/Tailnet.",
     };
   }
-  return { ok: true, loopback, remoteAddress };
+  return { ok: true, loopback, tailnet, remoteAddress };
 }
 
 function healthPayload(port) {
@@ -184,8 +196,8 @@ function createUnifiedRequestHandler({ port }) {
         return;
       }
 
-      if (!policy.loopback) {
-        jsonResponse(res, 403, { ok: false, error: "Remote clients can only open Agent Home in this release." });
+      if (!policy.loopback && !policy.tailnet) {
+        jsonResponse(res, 403, { ok: false, error: "Remote clients can only open Agent Home. Automator requires Meshnet/Tailnet." });
         return;
       }
 
@@ -247,6 +259,7 @@ export {
   createUnifiedRequestHandler,
   healthPayload,
   parsePort,
+  remotePolicy,
   shutdownUnifiedRuntime,
   startUnifiedServer,
 };

@@ -36,6 +36,7 @@ public class TunnelService extends Service {
     private Thread acceptThread;
     private Thread heartbeatThread;
     private ProxyConfig activeConfig;
+    private volatile int tunnelGeneration;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     private long lastNotificationAt;
@@ -85,6 +86,7 @@ public class TunnelService extends Service {
             return;
         }
         stopTunnel();
+        final int generation = ++tunnelGeneration;
         running = true;
         activeConfig = config;
         lastNotificationAt = 0;
@@ -95,14 +97,15 @@ public class TunnelService extends Service {
         acceptThread = new Thread(new Runnable() {
             @Override
             public void run() {
-                acceptLoop(selectedConfig);
+                acceptLoop(selectedConfig, generation);
             }
         }, "openclaw-tunnel-accept");
         acceptThread.start();
-        startHeartbeat(selectedConfig);
+        startHeartbeat(selectedConfig, generation);
     }
 
     private synchronized void stopTunnel() {
+        tunnelGeneration++;
         running = false;
         activeConfig = null;
         closeQuietly(serverSocket);
@@ -119,13 +122,19 @@ public class TunnelService extends Service {
         releaseWakeLock();
     }
 
-    private void acceptLoop(final ProxyConfig config) {
+    private void acceptLoop(final ProxyConfig config, final int generation) {
         try {
             ServerSocket socket = new ServerSocket();
             socket.setReuseAddress(true);
             socket.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), config.localPort));
-            serverSocket = socket;
-            while (running) {
+            synchronized (this) {
+                if (!running || !isCurrentGeneration(generation)) {
+                    closeQuietly(socket);
+                    return;
+                }
+                serverSocket = socket;
+            }
+            while (running && isCurrentGeneration(generation)) {
                 final Socket client = socket.accept();
                 executor.execute(new Runnable() {
                     @Override
@@ -135,17 +144,23 @@ public class TunnelService extends Service {
                 });
             }
         } catch (IOException ex) {
-            if (running) {
+            if (running && isCurrentGeneration(generation)) {
                 NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
                 manager.notify(NOTIFICATION_ID, notification("Tunnel stopped: " + ex.getMessage()));
             }
             synchronized (this) {
-                running = false;
-                activeConfig = null;
-                serverSocket = null;
+                if (isCurrentGeneration(generation)) {
+                    running = false;
+                    activeConfig = null;
+                    serverSocket = null;
+                }
             }
-            stopSelf();
+            if (isCurrentGeneration(generation)) stopSelf();
         }
+    }
+
+    private boolean isCurrentGeneration(int generation) {
+        return tunnelGeneration == generation;
     }
 
     private boolean sameConfig(ProxyConfig left, ProxyConfig right) {
@@ -198,18 +213,18 @@ public class TunnelService extends Service {
         throw last == null ? new IOException("No remote hosts configured") : last;
     }
 
-    private void startHeartbeat(final ProxyConfig config) {
+    private void startHeartbeat(final ProxyConfig config, final int generation) {
         heartbeatThread = new Thread(new Runnable() {
             @Override
             public void run() {
-                heartbeatLoop(config);
+                heartbeatLoop(config, generation);
             }
         }, "openclaw-tunnel-heartbeat");
         heartbeatThread.start();
     }
 
-    private void heartbeatLoop(ProxyConfig config) {
-        while (running) {
+    private void heartbeatLoop(ProxyConfig config, int generation) {
+        while (running && isCurrentGeneration(generation)) {
             Socket socket = null;
             String message;
             try {
