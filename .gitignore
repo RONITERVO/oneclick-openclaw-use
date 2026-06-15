@@ -1,0 +1,13 @@
+node_modules/
+dist/
+out/
+*.log
+*.pid
+*.lock
+.env
+.DS_Store
+Thumbs.db
+build/
+*.apk
+*.idsig
+*.keystore

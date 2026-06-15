@@ -1,0 +1,66 @@
+{
+  "name": "openclaw-oneclick-start",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "author": "OpenClaw",
+  "type": "module",
+  "main": "src/main.mjs",
+  "description": "One-click Windows app that runs OpenClaw Agent Home and Automator through one local dashboard server.",
+  "scripts": {
+    "start": "electron .",
+    "server": "node src/server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "dist": "electron-builder --win nsis",
+    "dist:portable": "electron-builder --win portable"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "devDependencies": {
+    "electron": "42.4.0",
+    "electron-builder": "26.15.3"
+  },
+  "build": {
+    "appId": "com.openclaw.oneclick",
+    "productName": "OpenClaw OneClick",
+    "directories": {
+      "buildResources": "build-resources"
+    },
+    "icon": "icon.ico",
+    "asar": true,
+    "asarUnpack": [
+      "src/loopback-proxy.cjs"
+    ],
+    "files": [
+      "src/**",
+      "public/**",
+      "agent-home/src/**",
+      "agent-home/public/**",
+      "automator/lib/**",
+      "automator/public/**",
+      "automator/server.mjs",
+      "README.md",
+      "LICENSE"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": false,
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

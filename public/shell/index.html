@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenClaw OneClick</title>
+  <link rel="stylesheet" href="./shell.css">
+</head>
+<body>
+  <header class="app-tabs" role="tablist" aria-label="OpenClaw views">
+    <button class="tab is-active" type="button" role="tab" aria-selected="true" data-view="agentHome">Agent Home</button>
+    <button class="tab" type="button" role="tab" aria-selected="false" data-view="automator">Automator</button>
+    <button class="tab" type="button" role="tab" aria-selected="false" data-view="settings">Settings</button>
+    <span class="status-dot" id="statusDot" aria-hidden="true"></span>
+  </header>
+
+  <main class="views">
+    <section class="view is-active" data-view-panel="agentHome">
+      <iframe id="agentHomeFrame" title="Agent Home" src="/agent-home/"></iframe>
+    </section>
+    <section class="view" data-view-panel="automator">
+      <iframe id="automatorFrame" title="OpenClaw Automator" src="/automator/"></iframe>
+    </section>
+    <section class="view settings-view" data-view-panel="settings">
+      <div class="settings-inner">
+        <h1>OpenClaw OneClick</h1>
+        <dl class="status-grid">
+          <div>
+            <dt>Local app</dt>
+            <dd id="localUrl">Checking...</dd>
+          </div>
+          <div>
+            <dt>Phone Agent Home</dt>
+            <dd id="phoneUrl">Checking...</dd>
+          </div>
+          <div>
+            <dt>Gateway</dt>
+            <dd id="gatewayStatus">Checking...</dd>
+          </div>
+          <div>
+            <dt>Meshnet address</dt>
+            <dd id="meshnetAddress">Checking...</dd>
+          </div>
+        </dl>
+        <pre id="gatewayLog" class="gateway-log" aria-label="Gateway log"></pre>
+      </div>
+    </section>
+  </main>
+
+  <script src="./shell.js"></script>
+</body>
+</html>
