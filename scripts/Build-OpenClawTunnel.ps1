@@ -106,7 +106,7 @@ $baseApk = Join-Path $buildDir "base-unsigned.apk"
 $withDexApk = Join-Path $buildDir "with-dex-unsigned.apk"
 $alignedApk = Join-Path $buildDir "aligned-unsigned.apk"
 $classesJar = Join-Path $buildDir "classes.jar"
-$debugKeystore = Join-Path $buildDir "debug.keystore"
+$debugKeystore = Join-Path $repoRoot ".openclaw-debug.keystore"
 
 & $aapt2 compile --dir (Join-Path $androidDir "res") -o $compiledRes
 & $aapt2 link -I $androidJar --manifest (Join-Path $androidDir "AndroidManifest.xml") --java $genDir --min-sdk-version 23 --target-sdk-version 36 --version-code $VersionCode --version-name $VersionName -o $baseApk $compiledRes
@@ -153,7 +153,9 @@ if ($KeystorePath) {
     }
     & $apksigner sign --ks $KeystorePath --ks-key-alias $KeyAlias --ks-pass "pass:$StorePass" --key-pass "pass:$KeyPass" --out $OutputApk $alignedApk
 } else {
-    & keytool -genkeypair -v -keystore $debugKeystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" -noprompt | Out-Null
+    if (-not (Test-Path -LiteralPath $debugKeystore)) {
+        & keytool -genkeypair -v -keystore $debugKeystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" -noprompt | Out-Null
+    }
     & $apksigner sign --ks $debugKeystore --ks-pass pass:android --key-pass pass:android --out $OutputApk $alignedApk
 }
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
 
-import { createUnifiedRequestHandler } from "../src/server.mjs";
+import { createUnifiedRequestHandler, remotePolicy } from "../src/server.mjs";
 
 async function withServer(fn) {
   const server = createServer(createUnifiedRequestHandler({ port: 18888 }));
@@ -64,4 +64,18 @@ test("redirects extensionless page roots to stable trailing-slash routes", async
     assert.equal(automator.status, 302);
     assert.equal(automator.location, "/automator/");
   });
+});
+
+test("allows mobile Meshnet clients to open Automator while ordinary LAN clients stay Agent Home only", () => {
+  const requestFrom = (remoteAddress) => ({ socket: { remoteAddress } });
+
+  assert.equal(remotePolicy(requestFrom("192.168.1.25"), "/agent-home/").ok, true);
+  assert.equal(remotePolicy(requestFrom("192.168.1.25"), "/automator/").ok, false);
+  assert.equal(remotePolicy(requestFrom("192.168.1.25"), "/api/health").ok, false);
+
+  assert.equal(remotePolicy(requestFrom("100.90.85.136"), "/agent-home/").ok, true);
+  assert.equal(remotePolicy(requestFrom("100.90.85.136"), "/automator/").ok, true);
+  assert.equal(remotePolicy(requestFrom("100.90.85.136"), "/api/health").ok, true);
+
+  assert.equal(remotePolicy(requestFrom("8.8.8.8"), "/agent-home/").ok, false);
 });

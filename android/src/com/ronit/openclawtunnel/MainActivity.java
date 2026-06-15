@@ -27,6 +27,9 @@ import android.widget.Toast;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 public class MainActivity extends Activity {
     private static final int OPEN_RETRY_DELAY_MS = 500;
@@ -38,6 +41,9 @@ public class MainActivity extends Activity {
     private CheckBox startOnBoot;
     private TextView status;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private int statusRequestId = 0;
+    private boolean destroyed = false;
     private final Runnable statusTick = new Runnable() {
         @Override
         public void run() {
@@ -64,6 +70,14 @@ public class MainActivity extends Activity {
     protected void onPause() {
         handler.removeCallbacks(statusTick);
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        destroyed = true;
+        handler.removeCallbacksAndMessages(null);
+        worker.shutdownNow();
+        super.onDestroy();
     }
 
     private View buildUi() {
@@ -128,24 +142,15 @@ public class MainActivity extends Activity {
         status.setBackgroundColor(0xFFF3F3F3);
         root.addView(status);
 
-        Button quick = button("Start & Open Agent");
-        quick.setTextSize(18);
-        quick.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startGatewayAndOpen();
-            }
-        });
-        root.addView(quick);
+        root.addView(sectionTitle("Open in app"));
+        root.addView(openButton("Agent Home", ProxyConfig.DEFAULT_DASHBOARD_PORT, "/agent-home/", false));
+        root.addView(openButton("Automator", ProxyConfig.DEFAULT_DASHBOARD_PORT, "/automator/", false));
+        root.addView(openButton("Gateway", ProxyConfig.DEFAULT_PORT, "/", false));
 
-        Button home = button("Start & Open Agent Home");
-        home.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startAgentHomeAndOpen();
-            }
-        });
-        root.addView(home);
+        root.addView(sectionTitle("Open in phone browser"));
+        root.addView(openButton("Agent Home Browser", ProxyConfig.DEFAULT_DASHBOARD_PORT, "/agent-home/", true));
+        root.addView(openButton("Automator Browser", ProxyConfig.DEFAULT_DASHBOARD_PORT, "/automator/", true));
+        root.addView(openButton("Gateway Browser", ProxyConfig.DEFAULT_PORT, "/", true));
 
         Button start = button("Start Tunnel Only");
         start.setOnClickListener(new View.OnClickListener() {
@@ -165,37 +170,8 @@ public class MainActivity extends Activity {
         });
         root.addView(stop);
 
-        Button browser = button("Open in Browser");
-        browser.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openBrowser();
-            }
-        });
-        root.addView(browser);
-
-        Button inApp = button("Open In App");
-        inApp.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                savePrefs();
-                startDashboard("/");
-            }
-        });
-        root.addView(inApp);
-
-        Button homeInApp = button("Open Agent Home In App");
-        homeInApp.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                useAgentHomePorts();
-                startDashboard("/agent-home/");
-            }
-        });
-        root.addView(homeInApp);
-
         TextView help = new TextView(this);
-        help.setText("Use Agent for Gateway chat and Agent Home for the PC status view. Keep NordVPN Meshnet active on both devices. The PC must be awake, online, and running OpenClaw OneClick.");
+        help.setText("Keep NordVPN Meshnet active on both devices. The PC must be awake, online, and running OpenClaw OneClick.");
         help.setTextSize(13);
         help.setPadding(0, dp(18), 0, 0);
         root.addView(help);
@@ -234,17 +210,12 @@ public class MainActivity extends Activity {
         }, 800);
     }
 
-    private void startGatewayAndOpen() {
-        useGatewayPorts();
-        startTunnelAndOpen("/");
+    private void openTarget(int port, String path, boolean browser) {
+        usePorts(port);
+        startTunnelAndOpen(path, browser);
     }
 
-    private void startAgentHomeAndOpen() {
-        useAgentHomePorts();
-        startTunnelAndOpen("/agent-home/");
-    }
-
-    private void startTunnelAndOpen(final String path) {
+    private void startTunnelAndOpen(final String path, final boolean browser) {
         savePrefs();
         Intent intent = TunnelService.startIntent(this);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -253,34 +224,98 @@ public class MainActivity extends Activity {
             startService(intent);
         }
         Toast.makeText(this, "Starting tunnel", Toast.LENGTH_SHORT).show();
-        waitForTunnelAndOpen(0, path);
+        waitForTunnelAndOpen(0, path, browser);
     }
 
-    private void waitForTunnelAndOpen(final int attempt, final String path) {
+    private void waitForTunnelAndOpen(final int attempt, final String path, final boolean browser) {
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
-                ProxyConfig config = ProxyConfig.load(MainActivity.this);
-                int port = parsePort(localPort);
-                boolean localReady = canConnect("127.0.0.1", port, 350);
-                String reachable = firstReachable(config, 450);
-                refreshStatus();
-                if (localReady && reachable.length() > 0) {
-                    Toast.makeText(MainActivity.this, "Opening OpenClaw", Toast.LENGTH_SHORT).show();
-                    openBrowser(path);
-                    return;
-                }
-                if (attempt + 1 >= OPEN_RETRY_MAX) {
-                    String problem = localReady
-                            ? "PC target is not reachable. Check NordVPN Meshnet and the PC gateway."
-                            : "Tunnel did not start. Check Android battery/network restrictions.";
-                    status.setText(problem + "\nForward targets: " + config.remoteHost + ":" + config.remotePort);
-                    Toast.makeText(MainActivity.this, problem, Toast.LENGTH_LONG).show();
-                    return;
-                }
-                waitForTunnelAndOpen(attempt + 1, path);
+                if (destroyed) return;
+                final ProxyConfig config = ProxyConfig.load(MainActivity.this);
+                final int port = parsePort(localPort);
+                runInBackground(new Runnable() {
+                    @Override
+                    public void run() {
+                        final boolean localReady = canConnect("127.0.0.1", port, 350);
+                        final String reachable = firstReachable(config, 450);
+                        handler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (destroyed) return;
+                                refreshStatus();
+                                if (localReady && reachable.length() > 0) {
+                                    Toast.makeText(MainActivity.this, "Opening OpenClaw", Toast.LENGTH_SHORT).show();
+                                    if (browser) {
+                                        openBrowser(path);
+                                    } else {
+                                        startDashboard(path);
+                                    }
+                                    return;
+                                }
+                                if (attempt + 1 >= OPEN_RETRY_MAX) {
+                                    String problem = localReady
+                                            ? "PC target is not reachable. Check NordVPN Meshnet and the PC gateway."
+                                            : "Tunnel did not start. Check Android battery/network restrictions.";
+                                    status.setText(problem + "\nForward targets: " + config.remoteHost + ":" + config.remotePort);
+                                    Toast.makeText(MainActivity.this, problem, Toast.LENGTH_LONG).show();
+                                    return;
+                                }
+                                waitForTunnelAndOpen(attempt + 1, path, browser);
+                            }
+                        });
+                    }
+                });
             }
         }, attempt == 0 ? 700 : OPEN_RETRY_DELAY_MS);
+    }
+
+    private void refreshStatus() {
+        final int requestId = ++statusRequestId;
+        final int port = parsePort(localPort);
+        final ProxyConfig config = ProxyConfig.load(this);
+        final String battery = batteryStatus();
+        if (status.getText().length() == 0) {
+            status.setText("Checking tunnel...\nForward targets: " + config.remoteHost + ":" + config.remotePort
+                    + "\nBattery: " + battery);
+        }
+        runInBackground(new Runnable() {
+            @Override
+            public void run() {
+                final boolean listening = canConnect("127.0.0.1", port, 350);
+                final String reachable = firstReachable(config, 450);
+                final String text = statusText(port, config, listening, reachable, battery);
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (destroyed || requestId != statusRequestId) return;
+                        status.setText(text);
+                    }
+                });
+            }
+        });
+    }
+
+    private String statusText(int port, ProxyConfig config, boolean listening, String reachable, String battery) {
+        String text = listening
+                ? "Tunnel reachable at http://127.0.0.1:" + port + "/"
+                : "Tunnel not listening on 127.0.0.1:" + port;
+        text += "\nForward targets: " + config.remoteHost + ":" + config.remotePort;
+        if (reachable.length() > 0) {
+            text += "\nReachable target: " + reachable + ":" + config.remotePort;
+        } else {
+            text += "\nNo target reachable right now";
+        }
+        text += "\nBattery: " + battery;
+        return text;
+    }
+
+    private void runInBackground(Runnable task) {
+        if (destroyed) return;
+        try {
+            worker.execute(task);
+        } catch (RejectedExecutionException ignored) {
+        }
     }
 
     private void stopTunnel() {
@@ -293,10 +328,6 @@ public class MainActivity extends Activity {
                 refreshStatus();
             }
         }, 800);
-    }
-
-    private void openBrowser() {
-        openBrowser("/");
     }
 
     private void openBrowser(String path) {
@@ -314,34 +345,10 @@ public class MainActivity extends Activity {
         startActivity(intent);
     }
 
-    private void useGatewayPorts() {
-        remotePort.setText(String.valueOf(ProxyConfig.DEFAULT_PORT));
-        localPort.setText(String.valueOf(ProxyConfig.DEFAULT_PORT));
+    private void usePorts(int port) {
+        remotePort.setText(String.valueOf(port));
+        localPort.setText(String.valueOf(port));
         savePrefs();
-    }
-
-    private void useAgentHomePorts() {
-        remotePort.setText(String.valueOf(ProxyConfig.DEFAULT_DASHBOARD_PORT));
-        localPort.setText(String.valueOf(ProxyConfig.DEFAULT_DASHBOARD_PORT));
-        savePrefs();
-    }
-
-    private void refreshStatus() {
-        int port = parsePort(localPort);
-        boolean listening = canConnect("127.0.0.1", port, 350);
-        ProxyConfig config = ProxyConfig.load(this);
-        String text = listening
-                ? "Tunnel reachable at http://127.0.0.1:" + port + "/"
-                : "Tunnel not listening on 127.0.0.1:" + port;
-        text += "\nForward targets: " + config.remoteHost + ":" + config.remotePort;
-        String reachable = firstReachable(config, 450);
-        if (reachable.length() > 0) {
-            text += "\nReachable target: " + reachable + ":" + config.remotePort;
-        } else {
-            text += "\nNo target reachable right now";
-        }
-        text += "\nBattery: " + batteryStatus();
-        status.setText(text);
     }
 
     private String batteryStatus() {
@@ -424,6 +431,27 @@ public class MainActivity extends Activity {
         view.setTextSize(13);
         view.setPadding(0, dp(8), 0, dp(4));
         return view;
+    }
+
+    private TextView sectionTitle(String text) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(15);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setPadding(0, dp(18), 0, 0);
+        return view;
+    }
+
+    private Button openButton(String text, final int port, final String path, final boolean browser) {
+        Button button = button(text);
+        if (!browser) button.setTextSize(18);
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openTarget(port, path, browser);
+            }
+        });
+        return button;
     }
 
     private EditText field(String hint, int inputType) {
