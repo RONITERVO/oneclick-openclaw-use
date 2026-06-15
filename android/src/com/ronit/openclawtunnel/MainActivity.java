@@ -27,6 +27,9 @@ import android.widget.Toast;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 public class MainActivity extends Activity {
     private static final int OPEN_RETRY_DELAY_MS = 500;
@@ -38,6 +41,9 @@ public class MainActivity extends Activity {
     private CheckBox startOnBoot;
     private TextView status;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private int statusRequestId = 0;
+    private boolean destroyed = false;
     private final Runnable statusTick = new Runnable() {
         @Override
         public void run() {
@@ -64,6 +70,14 @@ public class MainActivity extends Activity {
     protected void onPause() {
         handler.removeCallbacks(statusTick);
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        destroyed = true;
+        handler.removeCallbacksAndMessages(null);
+        worker.shutdownNow();
+        super.onDestroy();
     }
 
     private View buildUi() {
@@ -260,27 +274,87 @@ public class MainActivity extends Activity {
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
-                ProxyConfig config = ProxyConfig.load(MainActivity.this);
-                int port = parsePort(localPort);
-                boolean localReady = canConnect("127.0.0.1", port, 350);
-                String reachable = firstReachable(config, 450);
-                refreshStatus();
-                if (localReady && reachable.length() > 0) {
-                    Toast.makeText(MainActivity.this, "Opening OpenClaw", Toast.LENGTH_SHORT).show();
-                    openBrowser(path);
-                    return;
-                }
-                if (attempt + 1 >= OPEN_RETRY_MAX) {
-                    String problem = localReady
-                            ? "PC target is not reachable. Check NordVPN Meshnet and the PC gateway."
-                            : "Tunnel did not start. Check Android battery/network restrictions.";
-                    status.setText(problem + "\nForward targets: " + config.remoteHost + ":" + config.remotePort);
-                    Toast.makeText(MainActivity.this, problem, Toast.LENGTH_LONG).show();
-                    return;
-                }
-                waitForTunnelAndOpen(attempt + 1, path);
+                if (destroyed) return;
+                final ProxyConfig config = ProxyConfig.load(MainActivity.this);
+                final int port = parsePort(localPort);
+                runInBackground(new Runnable() {
+                    @Override
+                    public void run() {
+                        final boolean localReady = canConnect("127.0.0.1", port, 350);
+                        final String reachable = firstReachable(config, 450);
+                        handler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (destroyed) return;
+                                refreshStatus();
+                                if (localReady && reachable.length() > 0) {
+                                    Toast.makeText(MainActivity.this, "Opening OpenClaw", Toast.LENGTH_SHORT).show();
+                                    openBrowser(path);
+                                    return;
+                                }
+                                if (attempt + 1 >= OPEN_RETRY_MAX) {
+                                    String problem = localReady
+                                            ? "PC target is not reachable. Check NordVPN Meshnet and the PC gateway."
+                                            : "Tunnel did not start. Check Android battery/network restrictions.";
+                                    status.setText(problem + "\nForward targets: " + config.remoteHost + ":" + config.remotePort);
+                                    Toast.makeText(MainActivity.this, problem, Toast.LENGTH_LONG).show();
+                                    return;
+                                }
+                                waitForTunnelAndOpen(attempt + 1, path);
+                            }
+                        });
+                    }
+                });
             }
         }, attempt == 0 ? 700 : OPEN_RETRY_DELAY_MS);
+    }
+
+    private void refreshStatus() {
+        final int requestId = ++statusRequestId;
+        final int port = parsePort(localPort);
+        final ProxyConfig config = ProxyConfig.load(this);
+        final String battery = batteryStatus();
+        if (status.getText().length() == 0) {
+            status.setText("Checking tunnel...\nForward targets: " + config.remoteHost + ":" + config.remotePort
+                    + "\nBattery: " + battery);
+        }
+        runInBackground(new Runnable() {
+            @Override
+            public void run() {
+                final boolean listening = canConnect("127.0.0.1", port, 350);
+                final String reachable = firstReachable(config, 450);
+                final String text = statusText(port, config, listening, reachable, battery);
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (destroyed || requestId != statusRequestId) return;
+                        status.setText(text);
+                    }
+                });
+            }
+        });
+    }
+
+    private String statusText(int port, ProxyConfig config, boolean listening, String reachable, String battery) {
+        String text = listening
+                ? "Tunnel reachable at http://127.0.0.1:" + port + "/"
+                : "Tunnel not listening on 127.0.0.1:" + port;
+        text += "\nForward targets: " + config.remoteHost + ":" + config.remotePort;
+        if (reachable.length() > 0) {
+            text += "\nReachable target: " + reachable + ":" + config.remotePort;
+        } else {
+            text += "\nNo target reachable right now";
+        }
+        text += "\nBattery: " + battery;
+        return text;
+    }
+
+    private void runInBackground(Runnable task) {
+        if (destroyed) return;
+        try {
+            worker.execute(task);
+        } catch (RejectedExecutionException ignored) {
+        }
     }
 
     private void stopTunnel() {
@@ -324,24 +398,6 @@ public class MainActivity extends Activity {
         remotePort.setText(String.valueOf(ProxyConfig.DEFAULT_DASHBOARD_PORT));
         localPort.setText(String.valueOf(ProxyConfig.DEFAULT_DASHBOARD_PORT));
         savePrefs();
-    }
-
-    private void refreshStatus() {
-        int port = parsePort(localPort);
-        boolean listening = canConnect("127.0.0.1", port, 350);
-        ProxyConfig config = ProxyConfig.load(this);
-        String text = listening
-                ? "Tunnel reachable at http://127.0.0.1:" + port + "/"
-                : "Tunnel not listening on 127.0.0.1:" + port;
-        text += "\nForward targets: " + config.remoteHost + ":" + config.remotePort;
-        String reachable = firstReachable(config, 450);
-        if (reachable.length() > 0) {
-            text += "\nReachable target: " + reachable + ":" + config.remotePort;
-        } else {
-            text += "\nNo target reachable right now";
-        }
-        text += "\nBattery: " + batteryStatus();
-        status.setText(text);
     }
 
     private String batteryStatus() {

@@ -35,6 +35,7 @@ public class TunnelService extends Service {
     private ServerSocket serverSocket;
     private Thread acceptThread;
     private Thread heartbeatThread;
+    private ProxyConfig activeConfig;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     private long lastNotificationAt;
@@ -79,8 +80,13 @@ public class TunnelService extends Service {
     }
 
     private synchronized void startTunnel(ProxyConfig config) {
+        if (running && activeConfig != null && sameConfig(activeConfig, config)) {
+            maybeUpdateNotification("Forwarding 127.0.0.1:" + config.localPort + " to " + config.hostSummary() + ":" + config.remotePort);
+            return;
+        }
         stopTunnel();
         running = true;
+        activeConfig = config;
         lastNotificationAt = 0;
         startForeground(NOTIFICATION_ID, notification("Forwarding 127.0.0.1:" + config.localPort + " to " + config.hostSummary() + ":" + config.remotePort));
         acquireWakeLock();
@@ -98,6 +104,7 @@ public class TunnelService extends Service {
 
     private synchronized void stopTunnel() {
         running = false;
+        activeConfig = null;
         closeQuietly(serverSocket);
         serverSocket = null;
         if (heartbeatThread != null) {
@@ -132,8 +139,20 @@ public class TunnelService extends Service {
                 NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
                 manager.notify(NOTIFICATION_ID, notification("Tunnel stopped: " + ex.getMessage()));
             }
+            synchronized (this) {
+                running = false;
+                activeConfig = null;
+                serverSocket = null;
+            }
             stopSelf();
         }
+    }
+
+    private boolean sameConfig(ProxyConfig left, ProxyConfig right) {
+        if (left == null || right == null) return false;
+        return left.localPort == right.localPort
+                && left.remotePort == right.remotePort
+                && left.remoteHost.equals(right.remoteHost);
     }
 
     private void handleClient(Socket client, ProxyConfig config) {
