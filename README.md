@@ -1,5 +1,15 @@
 # OpenClaw OneClick
 
+> **Legacy project — retired on 9 September 2026.**
+>
+> This repository is retained for reference. OpenClaw's official Windows Hub,
+> Android app, and Automations workspace now cover much of OneClick's original
+> purpose. For new installations, use the [official OpenClaw installation guide](https://docs.openclaw.ai/install).
+>
+> This version is not maintained or verified against current OpenClaw releases.
+> Its session and transcript readers use legacy JSON/JSONL files; current
+> OpenClaw uses SQLite. The instructions below describe the historical release.
+
 OpenClaw OneClick is the v1.0 Windows app that combines Agent Home and OpenClaw Automator behind one local dashboard server.
 
 The user flow is intentionally simple:
